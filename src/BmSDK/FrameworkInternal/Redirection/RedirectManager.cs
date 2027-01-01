@@ -101,11 +101,15 @@ internal static class RedirectManager
     /// Configures every registered UFunction object for redirection.
     /// This should be called after all redirects have been registered on mod reload.
     /// </summary>
-    public static void ConfigureAllRedirectedFunctions() =>
+    public static void ConfigureAllRedirectedFunctions()
+    {
+        // State redirects wait for their class: resolve the ones whose class is already loaded (mod reload).
+        Global.ResolveLoadedStateRedirectors();
         s_redirectFuncs
             .Select(Game.FindObject<Function>)
             .OfType<Function>()
             .ForEach(ConfigureFunction);
+    }
 
     /// <summary>
     /// Executes the redirects from the UObject::ProcessInternal() context.

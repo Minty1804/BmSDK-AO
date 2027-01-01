@@ -18,7 +18,13 @@ public partial class Function
         FUNC_Static = 0x2000,
         FUNC_NetServer = 0x00200000,
         FUNC_NetClient = 0x01000000,
+
+        /// <summary>Rocksteady: set by the cooker on functions nothing uses. They have no implementation.</summary>
+        FUNC_Unreferenced = unchecked((int)0x80000000),
     }
+
+    /// <summary>Where UFunction keeps its FunctionFlags.</summary>
+    internal const int FunctionFlagsOffset = 108;
 
     public bool IsStatic => FunctionFlags.HasFlag(EFunctionFlags.FUNC_Static);
 
@@ -81,8 +87,8 @@ public partial class Function
     /// </summary>
     public unsafe EFunctionFlags FunctionFlags
     {
-        get => MarshalUtil.ToManaged<EFunctionFlags>(Ptr + 108);
-        set => MarshalUtil.ToUnmanaged(value, (Ptr + 108).ToPointer());
+        get => MarshalUtil.ToManaged<EFunctionFlags>(Ptr + FunctionFlagsOffset);
+        set => MarshalUtil.ToUnmanaged(value, (Ptr + FunctionFlagsOffset).ToPointer());
     }
 
     /// <summary>

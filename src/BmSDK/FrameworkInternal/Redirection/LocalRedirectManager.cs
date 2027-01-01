@@ -64,6 +64,15 @@ internal sealed class LocalRedirectManager(BindingFlags genericRedirSearchFlags)
                 continue;
             }
 
+            // States aren't in the managed bindings: the path is resolved on attach (ported from BmSDK-AC #147).
+            if (redirAttr.State is not null)
+            {
+                redirectors.Add(
+                    new CachedLocalRedirector(targetType, redirAttr.TargetMethod, func, redirAttr.State)
+                );
+                continue;
+            }
+
             // Get actual path that will be called by UE3
             var targetFuncPath = StaticInit.GetDeclaringFuncPath(
                 targetType,
@@ -95,7 +104,8 @@ internal sealed class LocalRedirectManager(BindingFlags genericRedirSearchFlags)
     /// <param name="cachedRedir">The redirect to register</param>
     private void RegisterRedirector(IScriptComponent component, CachedLocalRedirector cachedRedir)
     {
-        var key = (component.Owner.Ptr, cachedRedir.FuncPath);
+        var funcPath = GetFuncPath(component.Owner, cachedRedir);
+        var key = (component.Owner.Ptr, funcPath);
 
         var info = new LocalRedirectorInfo(
             component,
@@ -121,8 +131,33 @@ internal sealed class LocalRedirectManager(BindingFlags genericRedirSearchFlags)
 
         keys.Add(key);
 
-        _redirsPerPath[cachedRedir.FuncPath] = _redirsPerPath.GetValueOrDefault(cachedRedir.FuncPath) + 1;
+        _redirsPerPath[funcPath] = _redirsPerPath.GetValueOrDefault(funcPath) + 1;
         RedirectManager.BumpGeneration();
+    }
+
+    /// <summary>
+    /// Gets the declaring path of the redirected function, resolving and configuring state functions
+    /// from the owner's class, which is loaded by now.
+    /// </summary>
+    private static string GetFuncPath(GameObject owner, CachedLocalRedirector cachedRedir)
+    {
+        if (cachedRedir.State is null)
+        {
+            return cachedRedir.FuncPath;
+        }
+
+        // shortcut: resolved on every attach, cache it per component type if auto-attach to many objects gets slow.
+        var targetClassPath = StaticInit.GetClassPathForManagedType(cachedRedir.TargetType);
+        var targetClass = Guard.NotNull(owner.Class)
+            .EnumerateSupersAndSelf()
+            .OfType<Class>()
+            .First(cls => UENames.Equal(cls.GetPathName(), targetClassPath));
+
+        var func = StaticInit.GetStateFunc(targetClass, cachedRedir.State, cachedRedir.FuncPath);
+        var funcPath = func.GetPathName();
+        RedirectManager.QueueConfigureFunction(funcPath);
+        RedirectManager.ConfigureFunction(func);
+        return funcPath;
     }
 
     /// <summary>
@@ -141,7 +176,15 @@ internal sealed class LocalRedirectManager(BindingFlags genericRedirSearchFlags)
 
         foreach (var redir in redirs)
         {
-            RegisterRedirector(component, redir);
+            // A state redirect is resolved here, on attach. Don't throw: this can run inside the engine.
+            try
+            {
+                RegisterRedirector(component, redir);
+            }
+            catch (Exception ex) when (redir.State is not null && ex is ArgumentException or InvalidOperationException)
+            {
+                Debug.LogError($"Dropped state redirect {redir.RedirectMethod.Name}: {ex.Message}");
+            }
         }
     }
 

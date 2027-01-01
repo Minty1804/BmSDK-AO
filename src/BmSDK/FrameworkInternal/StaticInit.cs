@@ -66,4 +66,29 @@ internal static partial class StaticInit
         var declaringTypePath = GetClassPathForManagedType(declaringType);
         return $"{declaringTypePath}:{methodName}";
     }
+
+    /// <summary>
+    /// Finds the UFunction that an instance of <paramref name="cls"/> runs for <paramref name="methodName"/>
+    /// while in the state <paramref name="stateName"/>, as UStateObject::FindFunction() does:
+    /// the state is looked up from the most derived class, then the method in the state and its super states.
+    /// Ported from BmSDK-AC #147.
+    /// </summary>
+    /// <exception cref="ArgumentException">If the state or its method couldn't be found.</exception>
+    public static Function GetStateFunc(Class cls, string stateName, string methodName)
+    {
+        var state = Guard.NotNull(
+            cls.EnumerateSupersAndSelf()
+                .SelectMany(c => c.EnumerateFields().OfType<State>())
+                .FirstOrDefault(s => UENames.Equal(s.Name.ToString(), stateName)),
+            $"{cls.GetPathName()} and its supers have no state '{stateName}'."
+        );
+
+        return Guard.NotNull(
+            state
+                .EnumerateSupersAndSelf()
+                .SelectMany(s => s.EnumerateFields().OfType<Function>())
+                .FirstOrDefault(f => UENames.Equal(f.Name.ToString(), methodName)),
+            $"State '{stateName}' of {cls.GetPathName()} and its super states have no declaration of the method '{methodName}'."
+        );
+    }
 }

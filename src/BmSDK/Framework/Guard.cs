@@ -72,6 +72,9 @@ public static class Guard
                 "The game object behind this wrapper has been destroyed; check IsValid before using it."
             );
         }
+
+        // The object the generated call that follows is made on (see FunctionCache.Get)
+        FunctionCache.Caller = obj;
     }
 
     [DebuggerHidden]
