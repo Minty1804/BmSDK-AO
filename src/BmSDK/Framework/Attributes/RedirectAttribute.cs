@@ -66,4 +66,20 @@ public sealed class RedirectAttribute : Attribute
     /// Off by default, so a redirect keeps covering only its own definition, as in upstream BmSDK.
     /// </summary>
     public bool IncludeOverrides { get; init; }
+
+    /// <summary>
+    /// The name of a state to redirect the method in, instead of the class-level method (ported from BmSDK-AC #147).
+    /// The redirect then applies to the version an instance of the target type runs while in that state:
+    /// the one declared in the state or, if the state doesn't declare it, in the state it extends.
+    /// </summary>
+    /// <remarks>
+    /// The redirect also runs in other states that use the same version; check <c>self.IsInState(...)</c> to limit it.
+    /// If no state in the chain declares the method, redirect the class-level method instead and check the state there.
+    /// <c>Redirects.RunOriginal()</c> runs the state's original implementation.
+    /// Can't be combined with a function path: name the state function's path there instead.
+    /// </remarks>
+    /// <example>
+    /// [Redirect(typeof(RPlayerController), nameof(RPlayerController.PlayerTick), State = "WalkingMode")]
+    /// </example>
+    public string? State { get; init; }
 }

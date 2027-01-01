@@ -366,6 +366,11 @@ internal static partial class Loader
             {
                 RedirectManager.TryConfigureFunction(func);
             }
+            else if (obj is Class cls)
+            {
+                // State redirects can only be resolved once their class is loaded (ported from BmSDK-AC #147)
+                RedirectManager.Global.ResolveStateRedirectors(cls);
+            }
 
             // Auto-attach script components to serialized objs
             if (!obj.IsClassDefaultObject && ScriptComponentManager.HasAutoAttachTypes())

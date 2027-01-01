@@ -37,13 +37,51 @@ internal static unsafe class FunctionCache
     /// </summary>
     public static Function Get(ref Function? slot, string path)
     {
+        // The object this call is for: every non-static generated wrapper runs Guard.NotDestroyed(this) right
+        // before it comes here. Taken once, so a static wrapper (which has no such line) never sees a stale one.
+        var caller = Caller;
+        Caller = null;
+
         var func = slot;
-        if (func is not null && func.Ptr != IntPtr.Zero)
+        if (func is null || func.Ptr == IntPtr.Zero)
+        {
+            func = slot = GameObject.StaticFindObjectChecked<Function>(Function.StaticClass(), null, path, true);
+        }
+
+        // A static function has no state. Its wrapper has no Guard line either, so a caller seen here would be left
+        // over from a Guard.NotDestroyed() call made elsewhere, not the object of this call.
+        if (caller is null || caller.Ptr == IntPtr.Zero || func.IsStatic || ScriptCalls.ClassLevelDepth > 0)
         {
             return func;
         }
 
-        return slot = GameObject.StaticFindObjectChecked<Function>(Function.StaticClass(), null, path, true);
+        return ForState(caller, func);
+    }
+
+    /// <summary>The object the next generated call is made on (see <see cref="Guard.NotDestroyed"/>).</summary>
+    [ThreadStatic]
+    internal static GameObject? Caller;
+
+    /// <summary>
+    /// State-aware calls (BmSDK-AC #147), done here instead of in every generated wrapper: when the object's
+    /// current state (or one of its super states) has its own version of the function, that version is the one a
+    /// script call would run, so it is returned in place of the class's. Anything else keeps the exact function
+    /// the wrapper names, as before.
+    /// </summary>
+    private static Function ForState(GameObject caller, Function func)
+    {
+        var name = *(FName*)(func.Ptr + GameDefine.MemberOffsets.Object__Name);
+
+        // The game's own lookup by name, which asks the object's state first
+        var found = GameFunctions.FindFunction(caller.Ptr, name, 0);
+        if (found == IntPtr.Zero || found == func.Ptr)
+        {
+            return func;
+        }
+
+        // A class is also a state in this engine; only a function that sits in a real state replaces the call.
+        var stateFunc = MarshalUtil.ToManaged<Function>(&found);
+        return stateFunc?.Outer is State and not Class ? stateFunc : func;
     }
 
     public static Entry Get(Function func)

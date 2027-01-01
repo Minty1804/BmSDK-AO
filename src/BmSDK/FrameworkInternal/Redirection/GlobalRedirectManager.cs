@@ -19,6 +19,12 @@ internal sealed class GlobalRedirectManager(BindingFlags genericRedirSearchFlags
     private readonly Dictionary<string, List<GlobalRedirectorInfo>> _globalRedirsDict = new(UENames.Comparer);
 
     /// <summary>
+    /// State redirects whose function path is unknown until the target class is loaded (ported from BmSDK-AC #147).
+    /// They move to <see cref="_globalRedirsDict"/> in <see cref="ResolveStateRedirectors(Class)"/>.
+    /// </summary>
+    private readonly List<(RedirectAttribute Attr, GlobalRedirectorInfo Info)> _pendingStateRedirs = [];
+
+    /// <summary>
     /// Registers all functions marked with a <see cref="RedirectAttribute"/> in a given assembly.
     /// </summary>
     public void RegisterRedirectors(Assembly asm)
@@ -57,9 +63,6 @@ internal sealed class GlobalRedirectManager(BindingFlags genericRedirSearchFlags
             );
         }
 
-        // Get the full path of the function (as originally declared), unless the attribute names it outright.
-        var declaringFuncPath = redirAttr.FunctionPath ?? StaticInit.GetDeclaringFuncPath(targetType, redirAttr.TargetMethod);
-
         // Store the redirect for later use.
         var redirInfo = new GlobalRedirectorInfo(
             targetType,
@@ -71,6 +74,32 @@ internal sealed class GlobalRedirectManager(BindingFlags genericRedirSearchFlags
             IncludeOverrides = redirAttr.IncludeOverrides,
         };
 
+        // States aren't in the managed bindings, so wait for the class to find the function.
+        if (redirAttr.State is not null)
+        {
+            if (redirAttr.FunctionPath is not null)
+            {
+                throw new ArgumentException(
+                    $"{redirectMi.Name}: State can't be combined with a function path; name the state function's path instead."
+                );
+            }
+
+            _pendingStateRedirs.Add((redirAttr, redirInfo));
+            return;
+        }
+
+        // Get the full path of the function (as originally declared), unless the attribute names it outright.
+        AddRedirector(
+            redirAttr.FunctionPath ?? StaticInit.GetDeclaringFuncPath(targetType, redirAttr.TargetMethod),
+            redirInfo
+        );
+    }
+
+    /// <summary>
+    /// Adds a redirector for the function with the given declaring path.
+    /// </summary>
+    private void AddRedirector(string declaringFuncPath, GlobalRedirectorInfo redirInfo)
+    {
         // Add new redirect to the target function's redirect list
         if (_globalRedirsDict.TryGetValue(declaringFuncPath, out var redirects))
         {
@@ -98,6 +127,53 @@ internal sealed class GlobalRedirectManager(BindingFlags genericRedirSearchFlags
         redirects.Add(redirInfo);
         RedirectManager.BumpGeneration();
     }
+
+    /// <summary>
+    /// Resolves the pending state redirects that target the given class, now that it is loaded.
+    /// Only reads reflection data, so it is safe to call while the class is being post-loaded.
+    /// </summary>
+    public void ResolveStateRedirectors(Class cls)
+    {
+        if (_pendingStateRedirs.Count == 0)
+        {
+            return;
+        }
+
+        var classPath = cls.GetPathName();
+        _pendingStateRedirs.RemoveAll(pending =>
+        {
+            if (!UENames.Equal(StaticInit.GetClassPathForManagedType(pending.Info.TargetType), classPath))
+            {
+                return false;
+            }
+
+            // Don't throw: this may run in the engine's post-load, where it would exit the game.
+            try
+            {
+                var func = StaticInit.GetStateFunc(cls, pending.Attr.State!, pending.Attr.TargetMethod);
+                AddRedirector(func.GetPathName(), pending.Info);
+                RedirectManager.ConfigureFunction(func);
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException)
+            {
+                Debug.LogError($"Dropped state redirect {pending.Info.RedirectMethod.Name}: {ex.Message}");
+            }
+
+            return true;
+        });
+    }
+
+    /// <summary>
+    /// Resolves the pending state redirects whose target class is already loaded (e.g. on mod reload).
+    /// </summary>
+    public void ResolveLoadedStateRedirectors() =>
+        _pendingStateRedirs
+            .Select(pending => StaticInit.GetClassPathForManagedType(pending.Info.TargetType))
+            .Distinct(UENames.Comparer)
+            .Select(Game.FindObject<Class>)
+            .OfType<Class>()
+            .ToList()
+            .ForEach(ResolveStateRedirectors);
 
     /// <summary>Whether any global redirect targets the given function path.</summary>
     public bool HasRedirects(string funcPath) => _globalRedirsDict.ContainsKey(funcPath);
@@ -191,6 +267,8 @@ internal sealed class GlobalRedirectManager(BindingFlags genericRedirSearchFlags
     /// </summary>
     public void UnregisterRedirectors(Assembly asm)
     {
+        _pendingStateRedirs.RemoveAll(pending => pending.Info.SourceAssembly == asm);
+
         var emptyKeys = new List<string>();
         foreach (var (funcPath, redirects) in _globalRedirsDict)
         {
@@ -215,6 +293,7 @@ internal sealed class GlobalRedirectManager(BindingFlags genericRedirSearchFlags
     public void UnregisterAll()
     {
         _globalRedirsDict.Clear();
+        _pendingStateRedirs.Clear();
         RedirectManager.BumpGeneration();
     }
 }

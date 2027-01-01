@@ -162,7 +162,20 @@ internal static class GameFunctions
             MemUtil.GetIntPointer(GameDefine.Current.CollectGarbage)
         );
 
-    public static ProcessEventDelegate ProcessEvent =>
+    /// <summary>
+    /// Runs a function through UObject::ProcessEvent. One with no code (FUNC_Unreferenced) is reported and skipped
+    /// instead, since running it closes the game. A skipped call leaves the parameter block untouched, so a
+    /// generated wrapper returns false, 0 or null.
+    /// </summary>
+    public static void ProcessEvent(IntPtr self, IntPtr function, IntPtr parms, IntPtr result)
+    {
+        if (!MissingFunctions.Report(function))
+        {
+            RawProcessEvent(self, function, parms, result);
+        }
+    }
+
+    private static ProcessEventDelegate RawProcessEvent =>
         _ProcessEvent ??= Marshal.GetDelegateForFunctionPointer<ProcessEventDelegate>(
             MemUtil.GetIntPointer(GameDefine.Current.ProcessEvent)
         );
